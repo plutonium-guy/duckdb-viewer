@@ -7,7 +7,7 @@ import ehWorker from '@duckdb/duckdb-wasm/dist/duckdb-browser-eh.worker.js?url';
 import { duckTypeOf } from './arrow-types';
 import { extOf, readerSql, viewNameFor } from './naming';
 import { splitStatements } from './statements';
-import { UnsupportedFileError, type CatalogTable, type ColumnInfo, type FileEntry, type Page, type RunHandle } from './types';
+import { QueryCancelledError, UnsupportedFileError, type CatalogTable, type ColumnInfo, type FileEntry, type Page, type RunHandle } from './types';
 
 const BUNDLES: duckdb.DuckDBBundles = {
   mvp: { mainModule: mvpWasm, mainWorker: mvpWorker },
@@ -15,6 +15,28 @@ const BUNDLES: duckdb.DuckDBBundles = {
 };
 
 type BatchReader = AsyncIterator<RecordBatch>;
+
+/** Settles every promise raced against it when the engine is cancelled or restarted. */
+class StopSignal {
+  readonly promise: Promise<never>;
+  private rejectFn!: (e: Error) => void;
+  stopped = false;
+
+  constructor() {
+    this.promise = new Promise<never>((_, reject) => (this.rejectFn = reject));
+    this.promise.catch(() => undefined);
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.rejectFn(new QueryCancelledError('Query cancelled'));
+  }
+
+  race<T>(p: Promise<T>): Promise<T> {
+    if (this.stopped) return Promise.reject(new QueryCancelledError('Query cancelled'));
+    return Promise.race([p, this.promise]);
+  }
+}
 
 /** Pulls positional rows out of a stream of Arrow record batches, `maxRows` at a time. */
 class StreamedResult implements RunHandle {
@@ -27,6 +49,7 @@ class StreamedResult implements RunHandle {
     readonly firstResultMs: number,
     private readonly reader: BatchReader | null,
     first: RecordBatch | null,
+    private readonly signal: StopSignal = new StopSignal(),
   ) {
     if (first) this.pending = batchRows(first);
     if (!reader) this.exhausted = true;
@@ -34,7 +57,7 @@ class StreamedResult implements RunHandle {
 
   async fetch(maxRows: number): Promise<Page> {
     while (this.pending.length < maxRows && !this.exhausted) {
-      const next = await this.reader!.next();
+      const next = await this.signal.race(this.reader!.next());
       if (next.done) this.exhausted = true;
       else this.pending.push(...batchRows(next.value));
     }
@@ -56,6 +79,8 @@ const quoteLit = (s: string) => `'${s.replace(/'/g, "''")}'`;
 export class Engine {
   private readonly registry = new Map<string, FileEntry>();
   private running = false;
+  /** Signal for the current run; replaced on every run, stopped by cancel/forceRestart. */
+  private signal = new StopSignal();
 
   /**
    * `conn` runs user queries; `meta` runs catalog and view DDL. They must differ:
@@ -69,15 +94,37 @@ export class Engine {
   ) {}
 
   static async create(): Promise<Engine> {
-    const bundle = await duckdb.selectBundle(BUNDLES);
-    const worker = new Worker(bundle.mainWorker!);
-    const db = new duckdb.AsyncDuckDB(new duckdb.VoidLogger(), worker);
-    await db.instantiate(bundle.mainModule, bundle.pthreadWorker);
-    const conn = await db.connect();
-    const meta = await db.connect();
-    await configure(conn);
-    await configure(meta);
-    return new Engine(db, conn, meta, worker);
+    const s = await boot();
+    return new Engine(s.db, s.conn, s.meta, s.worker);
+  }
+
+  /**
+   * Soft cancel: asks DuckDB to interrupt the running query and stops reading the
+   * current result stream. Some operations don't stop promptly; see forceRestart.
+   */
+  async cancel(): Promise<void> {
+    const signal = this.signal;
+    await this.conn.cancelSent().catch(() => false);
+    signal.stop();
+  }
+
+  /**
+   * Hard stop: kills the worker, boots a fresh DuckDB and re-opens every file under its
+   * existing view name. Tables and views created with SQL are lost.
+   */
+  async forceRestart(): Promise<void> {
+    this.signal.stop();
+    this.worker.terminate();
+    const s = await boot();
+    Object.assign(this, { db: s.db, conn: s.conn, meta: s.meta, worker: s.worker });
+    this.running = false;
+    for (const entry of this.registry.values()) {
+      try {
+        await this.registerView(entry);
+      } catch {
+        this.registry.delete(entry.viewName);
+      }
+    }
   }
 
   files(): readonly FileEntry[] {
@@ -146,16 +193,20 @@ export class Engine {
     const statements = splitStatements(sql);
     if (statements.length === 0) return new StreamedResult([], '', 0, null, null);
     this.running = true;
+    const signal = (this.signal = new StopSignal());
     try {
       const started = performance.now();
-      const reader = await this.conn.send(statements.join(';\n'), true);
+      const reader = await signal.race(this.conn.send(statements.join(';\n'), true));
       const iter = reader[Symbol.asyncIterator]() as BatchReader;
-      const first = await iter.next();
+      const first = await signal.race(iter.next());
       const columns: ColumnInfo[] = reader.schema.fields.map((f) => ({ name: f.name, type: duckTypeOf(f.type) }));
       const lastStatement = statements[statements.length - 1];
-      return new StreamedResult(columns, lastStatement, performance.now() - started, first.done ? null : iter, first.done ? null : first.value);
+      return new StreamedResult(columns, lastStatement, performance.now() - started, first.done ? null : iter, first.done ? null : first.value, signal);
+    } catch (err) {
+      if (signal.stopped) throw new QueryCancelledError('Query cancelled');
+      throw err;
     } finally {
-      this.running = false;
+      if (this.signal === signal) this.running = false;
     }
   }
 
@@ -163,6 +214,18 @@ export class Engine {
   get internals() {
     return { db: this.db, conn: this.conn, worker: this.worker };
   }
+}
+
+async function boot() {
+  const bundle = await duckdb.selectBundle(BUNDLES);
+  const worker = new Worker(bundle.mainWorker!);
+  const db = new duckdb.AsyncDuckDB(new duckdb.VoidLogger(), worker);
+  await db.instantiate(bundle.mainModule, bundle.pthreadWorker);
+  const conn = await db.connect();
+  const meta = await db.connect();
+  await configure(conn);
+  await configure(meta);
+  return { db, conn, meta, worker };
 }
 
 /** Registered under the view name so two files with the same name don't clash. */

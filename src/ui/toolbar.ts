@@ -40,9 +40,11 @@ export class Toolbar {
     this.state = state;
     this.run.disabled = state !== 'idle';
     this.cancel.hidden = state === 'idle';
+    this.cancel.disabled = false;
     this.cancel.textContent = state === 'force-available' ? 'Force stop' : 'Cancel';
     this.cancel.classList.toggle('danger', state === 'force-available');
     if (state === 'running') this.setStatus('Running…');
+    if (state === 'force-available') this.setStatus('Still running… force stop restarts DuckDB');
   }
 
   setStatus(text: string): void {

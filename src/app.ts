@@ -1,6 +1,6 @@
 import { Engine } from './db/engine';
 import { isReadOnly } from './db/statements';
-import { UnsupportedFileError, type RunHandle } from './db/types';
+import { QueryCancelledError, UnsupportedFileError, type RunHandle } from './db/types';
 import { HistoryStore } from './history/store';
 import { createEditor, type EditorApi } from './ui/editor';
 import { ResultGrid } from './ui/grid';
@@ -9,6 +9,7 @@ import { showToast } from './ui/toast';
 import { Toolbar } from './ui/toolbar';
 
 export const PAGE_SIZE = 100_000;
+const FORCE_STOP_AFTER_MS = 3000;
 
 export interface App {
   engine: Engine;
@@ -61,8 +62,8 @@ export async function startApp(root: HTMLElement): Promise<App> {
 
   const toolbar = new Toolbar(bar, errorHost, footer, {
     onRun: () => void runQuery(editor.getText()),
-    onCancel: () => undefined,
-    onForceStop: () => undefined,
+    onCancel: () => void cancel(),
+    onForceStop: () => void forceStop(),
     onExport: () => undefined,
     onLoadMore: () => void loadMore(),
   });
@@ -85,8 +86,30 @@ export async function startApp(root: HTMLElement): Promise<App> {
     toolbar.setStatus(`${rowsText(current.count, current.done)} · first ${Math.round(current.firstMs)} ms · total ${Math.round(current.totalMs)} ms`);
   }
 
+  let forceTimer = 0;
+
+  async function cancel(): Promise<void> {
+    toolbar.cancel.disabled = true;
+    toolbar.setStatus('Cancelling…');
+    clearTimeout(forceTimer);
+    forceTimer = window.setTimeout(() => {
+      if (toolbar.run.disabled) toolbar.setState('force-available');
+    }, FORCE_STOP_AFTER_MS);
+    await engine.cancel();
+  }
+
+  async function forceStop(): Promise<void> {
+    clearTimeout(forceTimer);
+    toolbar.cancel.disabled = true;
+    toolbar.setStatus('Restarting engine…');
+    await engine.forceRestart();
+    showToast('DuckDB was restarted. Your files were re-opened; Tables created with SQL were lost.', 'info', 8000);
+    await refresh();
+  }
+
   async function runQuery(sql: string): Promise<void> {
     if (engine.busy || toolbar.run.disabled) return;
+    clearTimeout(forceTimer);
     toolbar.setState('running');
     toolbar.showError(null);
     toolbar.showLoadMore(false);
@@ -104,10 +127,12 @@ export async function startApp(root: HTMLElement): Promise<App> {
     } catch (err) {
       current = null;
       grid.clear();
-      toolbar.setStatus('');
-      toolbar.showError(err instanceof Error ? err.message : String(err));
+      const cancelled = err instanceof QueryCancelledError;
+      toolbar.setStatus(cancelled ? 'Cancelled' : '');
+      toolbar.showError(cancelled ? null : err instanceof Error ? err.message : String(err));
       toolbar.setExportEnabled(false, 'Export needs a successful read-only query');
     } finally {
+      clearTimeout(forceTimer);
       toolbar.setState('idle');
       await refresh();
     }
@@ -124,7 +149,11 @@ export async function startApp(root: HTMLElement): Promise<App> {
       renderStatus();
       toolbar.showLoadMore(!page.done);
     } catch (err) {
-      toolbar.showError(err instanceof Error ? err.message : String(err));
+      if (err instanceof QueryCancelledError) {
+        current.done = true;
+        toolbar.showLoadMore(false);
+        toolbar.setStatus(`${rowsText(current.count, true)} · stream closed`);
+      } else toolbar.showError(err instanceof Error ? err.message : String(err));
     } finally {
       toolbar.loadMore.disabled = false;
     }
