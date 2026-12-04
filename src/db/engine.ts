@@ -4,7 +4,9 @@ import mvpWasm from '@duckdb/duckdb-wasm/dist/duckdb-mvp.wasm?url';
 import mvpWorker from '@duckdb/duckdb-wasm/dist/duckdb-browser-mvp.worker.js?url';
 import ehWasm from '@duckdb/duckdb-wasm/dist/duckdb-eh.wasm?url';
 import ehWorker from '@duckdb/duckdb-wasm/dist/duckdb-browser-eh.worker.js?url';
+import { duckTypeOf } from './arrow-types';
 import { extOf, readerSql, viewNameFor } from './naming';
+import { splitStatements } from './statements';
 import { UnsupportedFileError, type CatalogTable, type ColumnInfo, type FileEntry, type Page, type RunHandle } from './types';
 
 const BUNDLES: duckdb.DuckDBBundles = {
@@ -53,6 +55,7 @@ const quoteLit = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
 export class Engine {
   private readonly registry = new Map<string, FileEntry>();
+  private running = false;
 
   private constructor(
     private db: duckdb.AsyncDuckDB,
@@ -123,14 +126,30 @@ export class Engine {
     }
   }
 
+  get busy(): boolean {
+    return this.running;
+  }
+
+  /**
+   * Runs a script. DuckDB-WASM's `send` executes every statement and streams the
+   * last one's result, so the whole script goes in one call (and stays cancellable).
+   */
   async run(sql: string): Promise<RunHandle> {
-    const started = performance.now();
-    const reader = await this.conn.send(sql, true);
-    const iter = reader[Symbol.asyncIterator]() as BatchReader;
-    const first = await iter.next();
-    const columns: ColumnInfo[] = reader.schema.fields.map((f) => ({ name: f.name, type: String(f.type) }));
-    const firstResultMs = performance.now() - started;
-    return new StreamedResult(columns, sql, firstResultMs, first.done ? null : iter, first.done ? null : first.value);
+    if (this.running) throw new Error('busy');
+    const statements = splitStatements(sql);
+    if (statements.length === 0) return new StreamedResult([], '', 0, null, null);
+    this.running = true;
+    try {
+      const started = performance.now();
+      const reader = await this.conn.send(statements.join(';\n'), true);
+      const iter = reader[Symbol.asyncIterator]() as BatchReader;
+      const first = await iter.next();
+      const columns: ColumnInfo[] = reader.schema.fields.map((f) => ({ name: f.name, type: duckTypeOf(f.type) }));
+      const lastStatement = statements[statements.length - 1];
+      return new StreamedResult(columns, lastStatement, performance.now() - started, first.done ? null : iter, first.done ? null : first.value);
+    } finally {
+      this.running = false;
+    }
   }
 
   /** Exposed for later tasks (restart / dispose). */
