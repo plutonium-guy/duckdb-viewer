@@ -1,1 +1,48 @@
-:root{}
+:root {
+  color-scheme: dark light;
+  --bg: #14161a;
+  --bg-2: #1b1e24;
+  --bg-3: #242831;
+  --fg: #e6e8ec;
+  --fg-dim: #8a91a0;
+  --border: #2e333d;
+  --accent: #f5c542;
+  --error-bg: #3a1d20;
+  --error-fg: #ff9a9a;
+  --row-h: 24px;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #ffffff;
+    --bg-2: #f5f6f8;
+    --bg-3: #e9ecf1;
+    --fg: #1a1d23;
+    --fg-dim: #6b7280;
+    --border: #d9dde4;
+    --accent: #b7860b;
+    --error-bg: #fdecec;
+    --error-fg: #b42318;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.4 var(--sans); }
+#app { height: 100%; }
+
+/* grid */
+.grid { display: flex; flex-direction: column; height: 100%; min-height: 0; font-family: var(--mono); font-size: 12px; }
+.grid-header { display: flex; overflow: hidden; flex: none; background: var(--bg-2); border-bottom: 1px solid var(--border); }
+.grid-header .col { position: relative; flex: none; display: flex; flex-direction: column; padding: 4px 8px; border-right: 1px solid var(--border); overflow: hidden; white-space: nowrap; }
+.grid-header .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.grid-header .type { color: var(--fg-dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+.grid-header .resize { position: absolute; top: 0; right: 0; width: 6px; height: 100%; cursor: col-resize; }
+.grid-header .resize:hover { background: var(--accent); }
+.grid-body { flex: 1; overflow: auto; min-height: 0; }
+.grid-spacer { position: relative; }
+.grid-rows { position: absolute; top: 0; left: 0; will-change: transform; }
+.grid-row { display: flex; height: var(--row-h); border-bottom: 1px solid var(--border); }
+.grid-row:hover { background: var(--bg-2); }
+.cell { flex: none; padding: 0 8px; line-height: var(--row-h); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-right: 1px solid var(--border); }
+.cell.num { text-align: right; }
+.cell.null { color: var(--fg-dim); font-style: italic; }
