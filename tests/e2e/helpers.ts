@@ -47,3 +47,23 @@ export async function query(page: Page, sql: string): Promise<unknown[][]> {
     return JSON.parse(JSON.stringify(page.rows, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)));
   }, sql);
 }
+
+/** Simulates dropping a fixture file onto the window. */
+export async function dropFixture(page: Page, fixture: string, asName = fixture): Promise<void> {
+  await page.evaluate(
+    ({ bytes, asName }) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([new Uint8Array(bytes)], asName));
+      document.body.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt, bubbles: true }));
+      document.body.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+    },
+    { bytes: fixtureBytes(fixture), asName },
+  );
+}
+
+/** Replaces the editor buffer and runs it with the Run button. */
+export async function runSql(page: Page, sql: string): Promise<void> {
+  await page.evaluate((sql) => (window as any).__app.editor.setText(sql), sql);
+  await page.locator('#run').click();
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
+}

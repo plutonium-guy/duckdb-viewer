@@ -85,3 +85,17 @@ test('run while busy rejects', async ({ page }) => {
   });
   expect(msg).toBe('busy');
 });
+
+test('catalog and file changes between fetches do not cut the stream short', async ({ page }) => {
+  await addFixture(page, 'sales.csv');
+  const counts = await page.evaluate(async () => {
+    const e = (window as any).__engine;
+    const h = await e.run('SELECT * FROM range(250000)');
+    const out = [(await h.fetch(100000)).rows.length];
+    await e.catalog();
+    await e.removeFile('sales');
+    out.push((await h.fetch(100000)).rows.length, (await h.fetch(100000)).rows.length);
+    return out;
+  });
+  expect(counts).toEqual([100000, 100000, 50000]);
+});

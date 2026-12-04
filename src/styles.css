@@ -46,3 +46,50 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); f
 .cell { flex: none; padding: 0 8px; line-height: var(--row-h); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-right: 1px solid var(--border); }
 .cell.num { text-align: right; }
 .cell.null { color: var(--fg-dim); font-style: italic; }
+
+/* layout */
+.layout { display: grid; grid-template-columns: 260px 1fr; height: 100vh; overflow: hidden; }
+button { font: inherit; color: inherit; background: var(--bg-3); border: 1px solid var(--border); border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--fg-dim); }
+button:disabled { opacity: 0.45; cursor: default; }
+button.primary { background: var(--accent); color: #111; border-color: var(--accent); font-weight: 600; }
+button.danger { background: var(--error-bg); color: var(--error-fg); border-color: var(--error-fg); }
+[hidden] { display: none !important; }
+
+.sidebar { display: flex; flex-direction: column; min-height: 0; background: var(--bg-2); border-right: 1px solid var(--border); }
+.sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.brand { font-weight: 700; }
+.sidebar-body { flex: 1; overflow: auto; padding: 4px 0 12px; }
+.section { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--fg-dim); margin: 12px 12px 4px; }
+.empty { color: var(--fg-dim); padding: 4px 12px; font-size: 12px; }
+.table-head { display: flex; align-items: center; gap: 4px; padding: 1px 8px; }
+.table-head button, .column button, .history-item { background: none; border: none; padding: 1px 2px; text-align: left; }
+.table-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
+.toggle { width: 18px; color: var(--fg-dim); }
+.file-icon { color: var(--fg-dim); font-size: 11px; }
+.remove { color: var(--fg-dim); opacity: 0; }
+.table-head:hover .remove, .remove:focus-visible { opacity: 1; }
+.columns { padding: 0 8px 4px 34px; }
+.column { display: flex; justify-content: space-between; gap: 8px; font-family: var(--mono); font-size: 12px; }
+.column-type { color: var(--fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.history { display: flex; flex-direction: column; }
+.history-item { display: block; width: 100%; padding: 3px 12px !important; font-family: var(--mono); font-size: 12px; color: var(--fg-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.history-item:hover { color: var(--fg); background: var(--bg-3) !important; }
+
+.workbench { display: grid; grid-template-rows: 40% auto auto 1fr auto; min-width: 0; min-height: 0; }
+.editor { min-height: 0; overflow: hidden; border-bottom: 1px solid var(--border); }
+.editor .cm-editor { height: 100%; font-size: 13px; }
+.editor .cm-scroller { font-family: var(--mono); }
+.toolbar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--bg-2); }
+.status { color: var(--fg-dim); font-family: var(--mono); font-size: 12px; }
+.spacer { flex: 1; }
+.error { margin: 0; padding: 8px 12px; background: var(--error-bg); color: var(--error-fg); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; max-height: 30vh; overflow: auto; }
+.results { min-height: 0; overflow: hidden; }
+.results-footer { display: flex; justify-content: center; }
+.results-footer button { margin: 6px; }
+
+.drop-overlay { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; font-size: 20px; background: color-mix(in srgb, var(--bg) 80%, transparent); border: 3px dashed var(--accent); pointer-events: none; z-index: 10; }
+.drop-overlay.visible { display: flex; }
+.toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 20; }
+.toast { padding: 8px 12px; border-radius: 6px; background: var(--bg-3); border: 1px solid var(--border); max-width: 420px; }
+.toast.error { background: var(--error-bg); color: var(--error-fg); border-color: var(--error-fg); }

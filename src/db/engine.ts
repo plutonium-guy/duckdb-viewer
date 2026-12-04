@@ -57,9 +57,14 @@ export class Engine {
   private readonly registry = new Map<string, FileEntry>();
   private running = false;
 
+  /**
+   * `conn` runs user queries; `meta` runs catalog and view DDL. They must differ:
+   * any query on a connection ends that connection's open result stream.
+   */
   private constructor(
     private db: duckdb.AsyncDuckDB,
     private conn: duckdb.AsyncDuckDBConnection,
+    private meta: duckdb.AsyncDuckDBConnection,
     private worker: Worker,
   ) {}
 
@@ -69,8 +74,10 @@ export class Engine {
     const db = new duckdb.AsyncDuckDB(new duckdb.VoidLogger(), worker);
     await db.instantiate(bundle.mainModule, bundle.pthreadWorker);
     const conn = await db.connect();
+    const meta = await db.connect();
     await configure(conn);
-    return new Engine(db, conn, worker);
+    await configure(meta);
+    return new Engine(db, conn, meta, worker);
   }
 
   files(): readonly FileEntry[] {
@@ -89,16 +96,16 @@ export class Engine {
 
   async removeFile(viewName: string): Promise<void> {
     const entry = this.registry.get(viewName);
-    await this.conn.query(`DROP VIEW IF EXISTS ${quoteIdent(viewName)}`);
+    await this.meta.query(`DROP VIEW IF EXISTS ${quoteIdent(viewName)}`);
     if (entry) await this.db.dropFile(registeredName(entry));
     this.registry.delete(viewName);
   }
 
   async catalog(): Promise<CatalogTable[]> {
-    const tables = await this.conn.query(
+    const tables = await this.meta.query(
       `SELECT table_name AS name, table_type AS type FROM information_schema.tables WHERE table_schema = 'main' ORDER BY table_name`,
     );
-    const columns = await this.conn.query(
+    const columns = await this.meta.query(
       `SELECT table_name AS t, column_name AS name, data_type AS type FROM information_schema.columns WHERE table_schema = 'main' ORDER BY table_name, ordinal_position`,
     );
     const byTable = new Map<string, ColumnInfo[]>();
@@ -119,7 +126,7 @@ export class Engine {
     const name = registeredName(entry);
     await this.db.registerFileHandle(name, entry.file, duckdb.DuckDBDataProtocol.BROWSER_FILEREADER, true);
     try {
-      await this.conn.query(`CREATE VIEW ${quoteIdent(entry.viewName)} AS SELECT * FROM ${readerSql(entry.ext, name)}`);
+      await this.meta.query(`CREATE VIEW ${quoteIdent(entry.viewName)} AS SELECT * FROM ${readerSql(entry.ext, name)}`);
     } catch (err) {
       await this.db.dropFile(name);
       throw err;
