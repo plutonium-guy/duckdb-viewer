@@ -26,3 +26,9 @@ describe('formatCell', () => {
   it('formats booleans', () => expect(formatCell(true, 'BOOLEAN', L).text).toBe('true'));
   it('leaves strings untouched and left-aligned', () => expect(formatCell('a,b', 'VARCHAR', L)).toEqual({ text: 'a,b', align: 'left', isNull: false }));
 });
+
+describe('formatCell with out-of-range dates', () => {
+  it('shows infinity for a date beyond the JS range', () => expect(formatCell(2147483647 * 86400000, 'DATE', 'en-US').text).toBe('infinity'));
+  it('shows -infinity for a negative out-of-range date', () => expect(formatCell(-2147483647 * 86400000, 'DATE', 'en-US').text).toBe('-infinity'));
+  it('passes through pre-formatted infinity timestamps', () => expect(formatCell('infinity', 'TIMESTAMP', 'en-US').text).toBe('infinity'));
+});

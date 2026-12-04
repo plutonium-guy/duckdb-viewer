@@ -23,6 +23,8 @@ interface Current {
   done: boolean;
   firstMs: number;
   totalMs: number;
+  /** The stream was ended early (export or cancel) after `count` rows. */
+  closed?: boolean;
 }
 
 const rowsWritten = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'row' : 'rows'} written`;
@@ -56,7 +58,17 @@ export async function startApp(root: HTMLElement): Promise<App> {
   root.append(sidebarEl, work, overlay);
   root.classList.add('layout');
 
-  const [engine, history] = await Promise.all([Engine.create(), HistoryStore.open()]);
+  const [engine, history] = await Promise.all([Engine.create(), HistoryStore.open().catch(() => null)]);
+  if (!history) showToast('Query history is unavailable (browser storage is blocked).', 'error');
+  let historyWarned = false;
+  async function remember(entry: { sql: string; at: number; rows: number | null; ms: number }): Promise<void> {
+    try {
+      await history?.add(entry);
+    } catch (err) {
+      if (!historyWarned) showToast(`Query history could not be saved: ${(err as Error).message}`, 'error');
+      historyWarned = true;
+    }
+  }
   const grid = new ResultGrid(resultsEl);
   let current: Current | null = null;
   let lastRun: { statement: string; readOnly: boolean } | null = null;
@@ -74,7 +86,7 @@ export async function startApp(root: HTMLElement): Promise<App> {
   });
 
   async function refresh(): Promise<void> {
-    const [tables, entries] = await Promise.all([engine.catalog(), history.list()]);
+    const [tables, entries] = await Promise.all([engine.catalog(), history ? history.list().catch(() => []) : []]);
     editor.setSchema(tables);
     renderSidebar(sidebarBody, {
       tables,
@@ -88,10 +100,12 @@ export async function startApp(root: HTMLElement): Promise<App> {
   function renderStatus(): void {
     if (!current) return;
     if (current.handle.columns.length === 0) return toolbar.setStatus('OK · 0 rows');
-    toolbar.setStatus(`${rowsText(current.count, current.done)} · first ${Math.round(current.firstMs)} ms · total ${Math.round(current.totalMs)} ms`);
+    const shown = current.closed ? `${rowsText(current.count, true)} shown · stream closed` : rowsText(current.count, current.done);
+    toolbar.setStatus(`${shown} · first ${Math.round(current.firstMs)} ms · total ${Math.round(current.totalMs)} ms`);
   }
 
   let forceTimer = 0;
+  let restarting = false;
 
   async function cancel(): Promise<void> {
     toolbar.cancel.disabled = true;
@@ -105,11 +119,22 @@ export async function startApp(root: HTMLElement): Promise<App> {
 
   async function forceStop(): Promise<void> {
     clearTimeout(forceTimer);
+    restarting = true;
+    toolbar.setState('running');
     toolbar.cancel.disabled = true;
     toolbar.setStatus('Restarting engine…');
-    await engine.forceRestart();
-    showToast('DuckDB was restarted. Your files were re-opened; Tables created with SQL were lost.', 'info', 8000);
-    await refresh();
+    try {
+      await engine.forceRestart();
+      showToast('DuckDB was restarted. Your files were re-opened; Tables created with SQL were lost.', 'info', 8000);
+      toolbar.setStatus('Cancelled');
+      await refresh();
+    } catch (err) {
+      toolbar.setStatus('Engine restart failed');
+      showToast(`Restarting DuckDB failed: ${(err as Error).message}. Reload the page.`, 'error', 60_000);
+    } finally {
+      restarting = false;
+      toolbar.setState('idle');
+    }
   }
 
   async function runQuery(sql: string): Promise<void> {
@@ -129,7 +154,7 @@ export async function startApp(root: HTMLElement): Promise<App> {
       const exportable = handle.columns.length > 0 && isReadOnly(handle.lastStatement);
       lastRun = { statement: handle.lastStatement, readOnly: exportable };
       toolbar.setExportEnabled(exportable, 'Export needs a read-only final statement (SELECT, WITH, FROM, …)');
-      await history.add({ sql: sql.trim(), at: Date.now(), rows: page.done ? page.rows.length : null, ms: current.totalMs });
+      await remember({ sql: sql.trim(), at: Date.now(), rows: page.done ? page.rows.length : null, ms: current.totalMs });
     } catch (err) {
       current = null;
       lastRun = null;
@@ -140,14 +165,24 @@ export async function startApp(root: HTMLElement): Promise<App> {
       toolbar.setExportEnabled(false, 'Export needs a successful read-only query');
     } finally {
       clearTimeout(forceTimer);
-      toolbar.setState('idle');
-      await refresh();
+      if (!restarting) {
+        toolbar.setState('idle');
+        await refresh();
+      }
     }
   }
 
   async function runExport(format: ExportFormat): Promise<void> {
     if (!lastRun?.readOnly || exportAbort) return;
     const abort = (exportAbort = new AbortController());
+    if (current && !current.done) {
+      // Export runs on the query connection (to see temp tables and variables), which ends the grid's stream.
+      current.done = true;
+      current.closed = true;
+      toolbar.showLoadMore(false);
+      renderStatus();
+    }
+    toolbar.run.disabled = true;
     toolbar.setExporting(true);
     toolbar.setExportStatus('Exporting…');
     try {
@@ -167,12 +202,14 @@ export async function startApp(root: HTMLElement): Promise<App> {
     } finally {
       exportAbort = null;
       toolbar.setExporting(false);
+      if (!restarting) toolbar.run.disabled = false;
     }
   }
 
   async function loadMore(): Promise<void> {
-    if (!current || current.done) return;
+    if (!current || current.done || toolbar.run.disabled) return;
     toolbar.loadMore.disabled = true;
+    toolbar.setState('running');
     try {
       const page = await current.handle.fetch(PAGE_SIZE);
       grid.appendRows(page.rows);
@@ -183,11 +220,15 @@ export async function startApp(root: HTMLElement): Promise<App> {
     } catch (err) {
       if (err instanceof QueryCancelledError) {
         current.done = true;
+        current.closed = true;
         toolbar.showLoadMore(false);
-        toolbar.setStatus(`${rowsText(current.count, true)} · stream closed`);
       } else toolbar.showError(err instanceof Error ? err.message : String(err));
     } finally {
       toolbar.loadMore.disabled = false;
+      if (!restarting) {
+        toolbar.setState('idle');
+        renderStatus();
+      }
     }
   }
 

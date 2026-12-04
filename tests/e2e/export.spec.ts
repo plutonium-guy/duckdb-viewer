@@ -45,13 +45,14 @@ test.describe('chromium: stream to disk', () => {
     await expect(page.locator('.grid-row')).toHaveText('5');
   });
 
-  test('exports the full result, not just loaded rows, and leaves the grid stream intact', async ({ page }) => {
+  test('exports the full result, not just loaded rows, and closes the grid stream', async ({ page }) => {
     await runSql(page, 'SELECT * FROM range(250000)');
     await page.locator('#export-csv').click();
     await expect(page.locator('#export-status')).toHaveText('250,000 rows written', { timeout: 30_000 });
     expect((await savedText(page)).trimEnd().split('\n')).toHaveLength(250_001);
-    await page.locator('#load-more').click();
-    await expect(page.locator('#status')).toContainText('200,000+ rows');
+    await expect(page.locator('#load-more')).toBeHidden();
+    await expect(page.locator('#status')).toContainText('100,000 rows shown · stream closed');
+    await expect(page.locator('.grid-row').first()).toBeVisible();
   });
 
   test('only the last statement is re-run', async ({ page }) => {

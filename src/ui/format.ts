@@ -31,8 +31,12 @@ export function valueText(value: unknown, duckType: string, nf: Intl.NumberForma
   const decimal = /^DECIMAL\(\d+,(\d+)\)/.exec(duckType);
   if (decimal) return decimalText(value, Number(decimal[1]), nf);
   if (typeof value === 'number') {
-    if (duckType === 'DATE') return new Date(value).toISOString().slice(0, 10);
-    if (duckType.startsWith('TIMESTAMP')) return new Date(value).toISOString();
+    if (duckType === 'DATE' || duckType.startsWith('TIMESTAMP')) {
+      const d = new Date(value);
+      // DuckDB's ±infinity dates fall outside the JS Date range.
+      if (Number.isNaN(d.getTime())) return value > 0 ? 'infinity' : '-infinity';
+      return duckType === 'DATE' ? d.toISOString().slice(0, 10) : d.toISOString();
+    }
     return nf ? nf.format(value) : String(value);
   }
   if (typeof value === 'bigint') {
