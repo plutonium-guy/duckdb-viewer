@@ -2,6 +2,8 @@ import { defineConfig } from 'vitest/config';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
+  // GitHub Pages serves the app under /<repo>/; set BASE_PATH there. Local dev and tests use '/'.
+  base: process.env.BASE_PATH ?? '/',
   build: { target: 'es2022', chunkSizeWarningLimit: 4096 },
   optimizeDeps: { exclude: ['@duckdb/duckdb-wasm'] },
   plugins: [

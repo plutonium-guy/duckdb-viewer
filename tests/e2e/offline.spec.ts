@@ -9,7 +9,7 @@ async function runViaUi(page: any, sql: string) {
 }
 
 test('works offline after one online visit, using only same-origin assets', async ({ page, context }) => {
-  await page.goto('/');
+  await page.goto('./');
   await expect(page.locator('#run')).toBeVisible({ timeout: 30_000 });
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;
@@ -32,7 +32,7 @@ test('works offline after one online visit, using only same-origin assets', asyn
 });
 
 test('is installable', async ({ page, request }) => {
-  await page.goto('/');
+  await page.goto('./');
   const href = await page.locator('link[rel="manifest"]').getAttribute('href');
   expect(href).toBeTruthy();
   const manifest = await (await request.get(href!)).json();
