@@ -2,6 +2,7 @@ import { Engine } from './db/engine';
 import { isReadOnly } from './db/statements';
 import { QueryCancelledError, UnsupportedFileError, type RunHandle } from './db/types';
 import { HistoryStore } from './history/store';
+import { exportResult, type ExportFormat } from './export/exporter';
 import { createEditor, type EditorApi } from './ui/editor';
 import { ResultGrid } from './ui/grid';
 import { renderSidebar } from './ui/sidebar';
@@ -24,6 +25,7 @@ interface Current {
   totalMs: number;
 }
 
+const rowsWritten = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'row' : 'rows'} written`;
 const rowsText = (count: number, done: boolean) => `${count.toLocaleString()}${done ? '' : '+'} ${count === 1 && done ? 'row' : 'rows'}`;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, id?: string): HTMLElementTagNameMap[K] {
@@ -57,6 +59,8 @@ export async function startApp(root: HTMLElement): Promise<App> {
   const [engine, history] = await Promise.all([Engine.create(), HistoryStore.open()]);
   const grid = new ResultGrid(resultsEl);
   let current: Current | null = null;
+  let lastRun: { statement: string; readOnly: boolean } | null = null;
+  let exportAbort: AbortController | null = null;
 
   const editor = createEditor(editorEl, { onRun: (sql) => void runQuery(sql) });
 
@@ -64,7 +68,8 @@ export async function startApp(root: HTMLElement): Promise<App> {
     onRun: () => void runQuery(editor.getText()),
     onCancel: () => void cancel(),
     onForceStop: () => void forceStop(),
-    onExport: () => undefined,
+    onExport: (format) => void runExport(format),
+    onCancelExport: () => exportAbort?.abort(),
     onLoadMore: () => void loadMore(),
   });
 
@@ -122,10 +127,12 @@ export async function startApp(root: HTMLElement): Promise<App> {
       renderStatus();
       toolbar.showLoadMore(!page.done);
       const exportable = handle.columns.length > 0 && isReadOnly(handle.lastStatement);
+      lastRun = { statement: handle.lastStatement, readOnly: exportable };
       toolbar.setExportEnabled(exportable, 'Export needs a read-only final statement (SELECT, WITH, FROM, …)');
       await history.add({ sql: sql.trim(), at: Date.now(), rows: page.done ? page.rows.length : null, ms: current.totalMs });
     } catch (err) {
       current = null;
+      lastRun = null;
       grid.clear();
       const cancelled = err instanceof QueryCancelledError;
       toolbar.setStatus(cancelled ? 'Cancelled' : '');
@@ -135,6 +142,31 @@ export async function startApp(root: HTMLElement): Promise<App> {
       clearTimeout(forceTimer);
       toolbar.setState('idle');
       await refresh();
+    }
+  }
+
+  async function runExport(format: ExportFormat): Promise<void> {
+    if (!lastRun?.readOnly || exportAbort) return;
+    const abort = (exportAbort = new AbortController());
+    toolbar.setExporting(true);
+    toolbar.setExportStatus('Exporting…');
+    try {
+      const rows = await exportResult(engine, lastRun.statement, format, {
+        onProgress: (n) => toolbar.setExportStatus(rowsWritten(n)),
+        onWarning: (msg) => showToast(msg),
+        signal: abort.signal,
+      });
+      toolbar.setExportStatus(rows === null ? '' : rowsWritten(rows));
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') toolbar.setExportStatus('Export cancelled');
+      else {
+        toolbar.setExportStatus('');
+        const hint = 'showSaveFilePicker' in window ? '' : ' For large exports use Chrome.';
+        showToast(`Export failed: ${err instanceof Error ? err.message : String(err)}.${hint}`, 'error', 10_000);
+      }
+    } finally {
+      exportAbort = null;
+      toolbar.setExporting(false);
     }
   }
 

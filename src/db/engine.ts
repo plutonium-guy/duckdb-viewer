@@ -73,6 +73,7 @@ function batchRows(batch: RecordBatch): unknown[][] {
   return out;
 }
 
+let exportCounter = 0;
 const quoteIdent = (name: string) => `"${name.replace(/"/g, '""')}"`;
 const quoteLit = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
@@ -90,12 +91,13 @@ export class Engine {
     private db: duckdb.AsyncDuckDB,
     private conn: duckdb.AsyncDuckDBConnection,
     private meta: duckdb.AsyncDuckDBConnection,
+    private exp: duckdb.AsyncDuckDBConnection,
     private worker: Worker,
   ) {}
 
   static async create(): Promise<Engine> {
     const s = await boot();
-    return new Engine(s.db, s.conn, s.meta, s.worker);
+    return new Engine(s.db, s.conn, s.meta, s.exp, s.worker);
   }
 
   /**
@@ -116,7 +118,7 @@ export class Engine {
     this.signal.stop();
     this.worker.terminate();
     const s = await boot();
-    Object.assign(this, { db: s.db, conn: s.conn, meta: s.meta, worker: s.worker });
+    Object.assign(this, { db: s.db, conn: s.conn, meta: s.meta, exp: s.exp, worker: s.worker });
     this.running = false;
     for (const entry of this.registry.values()) {
       try {
@@ -210,6 +212,32 @@ export class Engine {
     }
   }
 
+  /**
+   * Streams one read-only statement on the export connection, so the grid's open
+   * result stream on the query connection is left alone.
+   */
+  async streamExport(stmt: string): Promise<RunHandle> {
+    const reader = await this.exp.send(stmt, true);
+    const iter = reader[Symbol.asyncIterator]() as BatchReader;
+    const first = await iter.next();
+    const columns: ColumnInfo[] = reader.schema.fields.map((f) => ({ name: f.name, type: duckTypeOf(f.type) }));
+    return new StreamedResult(columns, stmt, 0, first.done ? null : iter, first.done ? null : first.value);
+  }
+
+  /** `COPY (stmt) TO` an in-memory file and returns its bytes. Whole file is held in memory. */
+  async copyToBuffer(stmt: string, format: 'csv' | 'parquet'): Promise<{ bytes: Uint8Array; rows: number }> {
+    const name = `export-${++exportCounter}.${format}`;
+    const opts = format === 'csv' ? 'FORMAT CSV, HEADER' : 'FORMAT PARQUET';
+    try {
+      // Newlines keep a trailing `-- comment` in stmt from swallowing the closing parenthesis.
+      const res = await this.exp.query(`COPY (\n${stmt}\n) TO ${quoteLit(name)} (${opts})`);
+      const rows = Number(res.getChildAt(0)?.get(0) ?? 0);
+      return { bytes: await this.db.copyFileToBuffer(name), rows };
+    } finally {
+      await this.db.dropFile(name).catch(() => undefined);
+    }
+  }
+
   /** Exposed for later tasks (restart / dispose). */
   get internals() {
     return { db: this.db, conn: this.conn, worker: this.worker };
@@ -223,9 +251,9 @@ async function boot() {
   await db.instantiate(bundle.mainModule, bundle.pthreadWorker);
   const conn = await db.connect();
   const meta = await db.connect();
-  await configure(conn);
-  await configure(meta);
-  return { db, conn, meta, worker };
+  const exp = await db.connect();
+  for (const c of [conn, meta, exp]) await configure(c);
+  return { db, conn, meta, exp, worker };
 }
 
 /** Registered under the view name so two files with the same name don't clash. */

@@ -5,6 +5,7 @@ export interface ToolbarHandlers {
   onCancel(): void;
   onForceStop(): void;
   onExport(format: 'csv' | 'parquet'): void;
+  onCancelExport(): void;
   onLoadMore(): void;
 }
 
@@ -14,6 +15,11 @@ export class Toolbar {
   readonly exportCsv: HTMLButtonElement;
   readonly exportParquet: HTMLButtonElement;
   readonly loadMore: HTMLButtonElement;
+  readonly exportCancel: HTMLButtonElement;
+  private readonly exportStatus: HTMLSpanElement;
+  private exportReason = '';
+  private exportAllowed = false;
+  private exporting = false;
   private readonly status: HTMLSpanElement;
   private readonly error: HTMLDivElement;
   private state: RunState = 'idle';
@@ -25,9 +31,11 @@ export class Toolbar {
     this.status = Object.assign(document.createElement('span'), { id: 'status', className: 'status' });
     this.exportCsv = button('export-csv', 'Export CSV', 'Export full result as CSV', () => h.onExport('csv'));
     this.exportParquet = button('export-parquet', 'Export Parquet', 'Export full result as Parquet', () => h.onExport('parquet'));
+    this.exportCancel = button('export-cancel', 'Cancel export', 'Stop the running export', h.onCancelExport);
+    this.exportStatus = Object.assign(document.createElement('span'), { id: 'export-status', className: 'status' });
     this.loadMore = button('load-more', 'Load next 100k', 'Fetch the next 100,000 rows', h.onLoadMore);
     this.error = Object.assign(document.createElement('div'), { id: 'error', className: 'error' });
-    bar.append(this.run, this.cancel, this.status, spacer(), this.exportCsv, this.exportParquet);
+    bar.append(this.run, this.cancel, this.status, spacer(), this.exportStatus, this.exportCancel, this.exportCsv, this.exportParquet);
     errorHost.append(this.error);
     loadMoreHost.append(this.loadMore);
     this.setState('idle');
@@ -57,10 +65,26 @@ export class Toolbar {
   }
 
   setExportEnabled(enabled: boolean, reason = ''): void {
+    this.exportAllowed = enabled;
+    this.exportReason = reason;
+    this.syncExport();
+  }
+
+  setExporting(exporting: boolean): void {
+    this.exporting = exporting;
+    this.syncExport();
+  }
+
+  setExportStatus(text: string): void {
+    this.exportStatus.textContent = text;
+  }
+
+  private syncExport(): void {
     for (const b of [this.exportCsv, this.exportParquet]) {
-      b.disabled = !enabled;
-      b.title = enabled ? b.dataset.title ?? '' : reason;
+      b.disabled = !this.exportAllowed || this.exporting;
+      b.title = this.exportAllowed ? b.dataset.title ?? '' : this.exportReason;
     }
+    this.exportCancel.hidden = !this.exporting;
   }
 
   showLoadMore(visible: boolean): void {
