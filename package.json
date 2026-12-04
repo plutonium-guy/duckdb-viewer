@@ -9,12 +9,11 @@
     "preview": "vite preview",
     "test": "vitest run",
     "e2e": "playwright test --project=chromium",
-    "e2e:prod": "playwright test --project=prod",
+    "e2e:prod": "playwright test -c playwright.prod.config.ts",
     "assets": "node scripts/copy-duckdb-assets.mjs",
     "predev": "npm run assets",
     "prebuild": "npm run assets",
-    "pree2e": "npm run assets",
-    "pree2e:prod": "npm run assets"
+    "pree2e": "npm run assets"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",
