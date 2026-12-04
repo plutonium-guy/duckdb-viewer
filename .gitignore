@@ -3,3 +3,4 @@ dist/
 .superpowers/
 test-results/
 playwright-report/
+public/duckdb-ext/
