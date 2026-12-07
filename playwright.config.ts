@@ -8,7 +8,7 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      testIgnore: /offline\.spec\.ts/,
+      testIgnore: /(offline|seo)\.spec\.ts/,
       use: { ...devices['Desktop Chrome'], baseURL: 'http://localhost:5174' },
     },
   ],

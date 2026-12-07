@@ -7,7 +7,7 @@ const url = `http://localhost:4174${base}`;
 
 export default defineConfig({
   testDir: 'tests/e2e',
-  testMatch: /offline\.spec\.ts/,
+  testMatch: /(offline|seo)\.spec\.ts/,
   timeout: 120_000,
   reporter: 'line',
   projects: [{ name: 'prod', use: { ...devices['Desktop Chrome'], baseURL: url } }],

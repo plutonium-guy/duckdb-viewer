@@ -60,7 +60,7 @@ export async function startApp(root: HTMLElement): Promise<App> {
   const sidebarHead = el('div', 'sidebar-head');
   const sidebarBody = el('div', 'sidebar-body');
   const sidebarFoot = el('div', 'sidebar-foot');
-  const brand = el('div', 'brand');
+  const brand = el('h1', 'brand');
   brand.innerHTML = `<span class="logo">${icon('db', 18)}</span><span><b>DuckDB</b> Viewer</span>`;
   const openBtn = el('button', 'open-files', 'open-file');
   openBtn.innerHTML = `${icon('plus', 14)}<span>Open files</span>`;
@@ -70,7 +70,10 @@ export async function startApp(root: HTMLElement): Promise<App> {
   initTheme(themeBtn);
   const privacy = el('span', 'privacy');
   privacy.textContent = 'Runs locally · files never leave this device';
-  sidebarFoot.append(privacy, themeBtn);
+  const about = el('a', 'about-link');
+  about.href = 'about/';
+  about.textContent = 'About';
+  sidebarFoot.append(privacy, about, themeBtn);
   sidebarEl.append(sidebarHead, sidebarBody, sidebarFoot);
 
   const editorPane = el('section', 'pane editor-pane');

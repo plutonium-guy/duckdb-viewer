@@ -3,11 +3,58 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>DuckDB Viewer</title>
+    <title>DuckDB Viewer — Query CSV, Parquet &amp; JSON with SQL in your browser</title>
+    <meta name="description" content="Free online SQL workbench powered by DuckDB-WASM. Open CSV, TSV, Parquet and JSON files (even multi-GB) and query them with SQL right in your browser. Private: files never leave your device. Works offline." />
+    <meta name="robots" content="index, follow" />
+    <meta name="theme-color" content="#14161a" />
+    <link rel="canonical" href="__SITE_URL__" />
+    <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
+    <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="icons/icon-192.png" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="DuckDB Viewer" />
+    <meta property="og:title" content="DuckDB Viewer — SQL for CSV, Parquet & JSON files in your browser" />
+    <meta property="og:description" content="Drop a CSV, Parquet or JSON file and query it with SQL. Runs locally with DuckDB-WASM: private, offline, free." />
+    <meta property="og:url" content="__SITE_URL__" />
+    <meta property="og:image" content="__SITE_URL__og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="DuckDB Viewer: query CSV, Parquet and JSON files with SQL in your browser" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="DuckDB Viewer — SQL for CSV, Parquet & JSON in your browser" />
+    <meta name="twitter:description" content="Query local data files with SQL. Private, offline, free." />
+    <meta name="twitter:image" content="__SITE_URL__og-image.png" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "DuckDB Viewer",
+        "url": "__SITE_URL__",
+        "description": "Browser-based SQL workbench for CSV, TSV, Parquet and JSON files, powered by DuckDB-WASM. Files are processed locally and never uploaded.",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Any (modern web browser)",
+        "browserRequirements": "Requires WebAssembly",
+        "image": "__SITE_URL__og-image.png",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "featureList": [
+          "Query CSV, TSV, Parquet, JSON and NDJSON files with SQL",
+          "Handles multi-gigabyte files without uploading them",
+          "Spreadsheet-style results grid with selection totals, sort and filter",
+          "Export results to CSV or Parquet",
+          "Works offline as an installable app"
+        ]
+      }
+    </script>
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
     <div id="app"></div>
+    <noscript>
+      <h1>DuckDB Viewer</h1>
+      <p>Query CSV, Parquet and JSON files with SQL in your browser. This app needs JavaScript and WebAssembly. <a href="about/">Learn more</a>.</p>
+    </noscript>
     <input type="file" id="file-input" multiple hidden />
     <script type="module" src="/src/main.ts"></script>
   </body>

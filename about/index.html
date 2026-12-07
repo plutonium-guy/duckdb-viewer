@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Open CSV &amp; Parquet files online with SQL — DuckDB Viewer</title>
+    <meta name="description" content="How to view and query CSV, Parquet and JSON files online with SQL, for free, without uploading them. DuckDB Viewer runs DuckDB in your browser with WebAssembly." />
+    <meta name="robots" content="index, follow" />
+    <meta name="theme-color" content="#14161a" />
+    <link rel="canonical" href="__SITE_URL__about/" />
+    <link rel="icon" href="../icons/icon.svg" type="image/svg+xml" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="DuckDB Viewer" />
+    <meta property="og:title" content="Open CSV & Parquet files online with SQL — DuckDB Viewer" />
+    <meta property="og:description" content="View and query CSV, Parquet and JSON files with SQL in your browser. Private, offline, free." />
+    <meta property="og:url" content="__SITE_URL__about/" />
+    <meta property="og:image" content="__SITE_URL__og-image.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+          { "@type": "Question", "name": "Are my files uploaded anywhere?", "acceptedAnswer": { "@type": "Answer", "text": "No. DuckDB runs inside your browser with WebAssembly and reads the file directly from your disk. Nothing is sent to a server." } },
+          { "@type": "Question", "name": "How big can the files be?", "acceptedAnswer": { "@type": "Answer", "text": "Files are read lazily, so multi-gigabyte CSV and Parquet files work. Very large joins or sorts are limited by the browser's roughly 4 GB WebAssembly memory." } },
+          { "@type": "Question", "name": "Which file formats are supported?", "acceptedAnswer": { "@type": "Answer", "text": "CSV, TSV, Parquet, JSON and NDJSON / JSON Lines. Results can be exported to CSV or Parquet." } },
+          { "@type": "Question", "name": "Does it work offline?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. After the first visit the app, DuckDB and its extensions are cached, and it can be installed as an app." } }
+        ]
+      }
+    </script>
+    <link rel="stylesheet" href="/src/about.css" />
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="../"><img src="../icons/icon.svg" alt="" width="28" height="28" /> <b>DuckDB</b>&nbsp;Viewer</a>
+      <a class="cta small" href="../">Open the app</a>
+    </header>
+    <main>
+      <h1>Query CSV, Parquet &amp; JSON files with SQL — right in your browser</h1>
+      <p class="lead">
+        DuckDB Viewer is a free, private SQL workbench for local data files. Drop a file, write SQL, and see results in a fast
+        spreadsheet-style grid. It runs <a href="https://duckdb.org/docs/api/wasm/overview">DuckDB-WASM</a> entirely on your
+        device, so your data never leaves your computer.
+      </p>
+      <p><a class="cta" href="../">Open DuckDB Viewer</a></p>
+
+      <h2>How to open a Parquet or CSV file online</h2>
+      <ol>
+        <li>Open <a href="../">DuckDB Viewer</a> in Chrome, Edge, Firefox or Safari.</li>
+        <li>Drag a <code>.csv</code>, <code>.tsv</code>, <code>.parquet</code>, <code>.json</code>, <code>.ndjson</code> or <code>.jsonl</code> file onto the window, or click <em>Open files</em>.</li>
+        <li>The file becomes a table named after it. Query it: <code>SELECT * FROM sales LIMIT 100</code>.</li>
+        <li>Press <kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>Enter</kbd> to run. Select cells to see Sum, Average, Min and Max, or export the result.</li>
+      </ol>
+
+      <h2>Features</h2>
+      <ul>
+        <li><strong>Full DuckDB SQL</strong> — joins, window functions, <code>PIVOT</code>, <code>SUMMARIZE</code>, CTEs and more, with autocomplete for your tables and columns.</li>
+        <li><strong>Large files</strong> — files are read lazily from disk, so multi-gigabyte CSV and Parquet files open without being copied into memory.</li>
+        <li><strong>Spreadsheet-style results</strong> — row numbers, range selection, copy to Excel or Google Sheets, sort and filter over the whole result, and per-column profiles.</li>
+        <li><strong>Export</strong> — save any query result as CSV or Parquet. Large CSV exports stream straight to disk in Chrome and Edge.</li>
+        <li><strong>Private by design</strong> — no uploads, no accounts, no tracking. The only network traffic is loading the app itself.</li>
+        <li><strong>Offline</strong> — after the first visit it works without a connection and can be installed as an app.</li>
+        <li><strong>Query history</strong> — previous queries are saved in your browser and can be re-run with one click.</li>
+      </ul>
+
+      <h2>Common uses</h2>
+      <ul>
+        <li>Inspect a Parquet file's schema and contents without installing Python, pandas or the DuckDB CLI.</li>
+        <li>Convert CSV to Parquet (or Parquet to CSV) with <code>SELECT *</code> and one click on Export.</li>
+        <li>Join a CSV export with a JSON log file and aggregate it with SQL.</li>
+        <li>Quickly profile a dataset: distinct values, nulls, min and max for each column.</li>
+      </ul>
+
+      <h2>Frequently asked questions</h2>
+      <h3>Are my files uploaded anywhere?</h3>
+      <p>No. DuckDB runs inside your browser with WebAssembly and reads the file directly from your disk. Nothing is sent to a server.</p>
+      <h3>How big can the files be?</h3>
+      <p>Files are read lazily, so multi-gigabyte CSV and Parquet files work. Very large joins or sorts are limited by the browser's roughly 4 GB WebAssembly memory.</p>
+      <h3>Which file formats are supported?</h3>
+      <p>CSV, TSV, Parquet, JSON and NDJSON / JSON Lines. Results can be exported to CSV or Parquet.</p>
+      <h3>Does it work offline?</h3>
+      <p>Yes. After the first visit the app, DuckDB and its extensions are cached, and it can be installed as an app.</p>
+    </main>
+    <footer>DuckDB Viewer is an independent open-source project built on <a href="https://duckdb.org">DuckDB</a>. · <a href="https://github.com/plutonium-guy/duckdb-viewer">Source on GitHub</a></footer>
+  </body>
+</html>
