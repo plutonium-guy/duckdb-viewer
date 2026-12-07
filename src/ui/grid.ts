@@ -1,9 +1,11 @@
 import type { ColumnInfo } from '../db/types';
 import { formatCell } from './format';
+import { icon } from './icons';
 import { normalize, selectionStats, selectionTsv, type CellPos, type CellRange, type SelectionStats } from './selection';
 
 const ROW_HEIGHT = 26;
 const BUFFER = 20;
+const COL_BUFFER = 3;
 const DEFAULT_WIDTH = 160;
 const MIN_WIDTH = 48;
 const MAX_AUTO_WIDTH = 320;
@@ -15,6 +17,8 @@ export interface GridOptions {
   onSort?(column: number): void;
   /** Selection changed; `null` when nothing is selected. */
   onSelect?(info: { range: CellRange; stats: SelectionStats } | null): void;
+  /** Header info button clicked; omit to hide it. Shown only while sorting is allowed. */
+  onProfile?(column: number, anchor: HTMLElement): void;
   /** Feedback such as "Copied 12 cells". */
   onNotice?(text: string): void;
 }
@@ -42,6 +46,10 @@ export class ResultGrid {
   private sort: { column: number; dir: SortDir } | null = null;
   private sortable = false;
   private statsFrame = 0;
+  /** Rendered rows by index, reused across frames while they stay in the window. */
+  private cache = new Map<number, HTMLElement>();
+  /** Rendered column window [c0, c1); a change invalidates the row cache. */
+  private colWindow = { c0: 0, c1: 0 };
 
   constructor(parent: HTMLElement, private readonly opts: GridOptions = {}) {
     this.root = el('div', 'grid');
@@ -73,6 +81,8 @@ export class ResultGrid {
     this.rows = rows;
     // Fit the header (name + sort button) but stay compact; the user can drag to resize.
     this.widths = columns.map((c) => Math.max(DEFAULT_WIDTH, Math.min(MAX_AUTO_WIDTH, c.name.length * 8 + 64)));
+    this.widths.forEach((w, i) => this.root.style.setProperty(`--w${i}`, `${w}px`));
+    this.cache.clear();
     this.body.scrollTop = 0;
     this.body.scrollLeft = 0;
     this.setSelection(null, null);
@@ -144,7 +154,7 @@ export class ResultGrid {
     const cols = this.columns.map((c, i) => {
       const col = el('div', 'col');
       if (range && i >= range.c0 && i <= range.c1) col.classList.add('sel');
-      col.style.width = `${this.widths[i]}px`;
+      col.style.width = `var(--w${i})`;
       const top = el('div', 'col-top');
       const name = el('span', 'name');
       name.textContent = c.name;
@@ -161,12 +171,27 @@ export class ResultGrid {
         };
         top.append(sort);
       }
+      if (this.sortable && this.opts.onProfile) {
+        const info = el('button', 'info');
+        info.innerHTML = icon('info', 12);
+        info.title = `Profile ${c.name}`;
+        info.addEventListener('pointerdown', (e) => e.stopPropagation());
+        info.onclick = (e) => {
+          e.stopPropagation();
+          this.opts.onProfile!(i, info);
+        };
+        top.append(info);
+      }
       const type = el('span', 'type');
       type.textContent = c.type;
       const resize = el('span', 'resize');
       resize.addEventListener('pointerdown', (e) => {
         e.stopPropagation();
         this.startResize(e, i, col);
+      });
+      resize.addEventListener('dblclick', (e) => {
+        e.stopPropagation();
+        this.autofit(i, col);
       });
       col.title = `${c.name} ${c.type}`;
       col.addEventListener('pointerdown', (e) => {
@@ -182,14 +207,34 @@ export class ResultGrid {
     this.header.replaceChildren(corner, ...cols, el('div', 'header-fill'));
   }
 
-  private startResize(e: PointerEvent, i: number, col: HTMLElement): void {
+  /** Fit column `i` to its header and the widest of (up to) the first 2,000 loaded values, as Excel does. */
+  private autofit(i: number, _col: HTMLElement): void {
+    const ctx = document.createElement('canvas').getContext('2d');
+    if (!ctx) return;
+    const style = getComputedStyle(this.root);
+    ctx.font = `12px ${style.fontFamily}`;
+    let widest = ctx.measureText(this.columns[i].name).width * 1.08 + (this.sortable ? 44 : 0);
+    const type = this.columns[i].type;
+    widest = Math.max(widest, ctx.measureText(type).width * 0.9);
+    const n = Math.min(this.rows.length, 2000);
+    for (let r = 0; r < n; r++) widest = Math.max(widest, ctx.measureText(formatCell(this.rows[r][i], type).text).width);
+    this.widths[i] = Math.round(Math.min(600, Math.max(MIN_WIDTH, widest + 24)));
+    this.setWidth(i);
+  }
+
+  /** Widths live in CSS variables, so a resize restyles cells without rebuilding any rows. */
+  private setWidth(i: number): void {
+    this.root.style.setProperty(`--w${i}`, `${this.widths[i]}px`);
+    this.layout();
+  }
+
+  private startResize(e: PointerEvent, i: number, _col: HTMLElement): void {
     e.preventDefault();
     const startX = e.clientX;
     const startWidth = this.widths[i];
     const move = (ev: PointerEvent) => {
       this.widths[i] = Math.max(MIN_WIDTH, startWidth + ev.clientX - startX);
-      col.style.width = `${this.widths[i]}px`;
-      this.layout();
+      this.setWidth(i);
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
@@ -199,15 +244,45 @@ export class ResultGrid {
     window.addEventListener('pointerup', up);
   }
 
+  /** Columns intersecting the horizontal viewport, plus a few on each side. */
+  private visibleColumns(): { c0: number; c1: number; offset: number } {
+    const left = this.body.scrollLeft;
+    const right = left + (this.body.clientWidth || 1600);
+    let x = this.gutter;
+    let c0 = 0;
+    while (c0 < this.widths.length && x + this.widths[c0] < left) x += this.widths[c0++];
+    let c1 = c0;
+    let end = x;
+    while (c1 < this.widths.length && end <= right) end += this.widths[c1++];
+    const lo = Math.max(0, c0 - COL_BUFFER);
+    let offset = x;
+    for (let c = lo; c < c0; c++) offset -= this.widths[c];
+    return { c0: lo, c1: Math.min(this.widths.length, c1 + COL_BUFFER), offset: offset - this.gutter };
+  }
+
   private render(): void {
     const viewport = this.body.clientHeight || 600;
     const first = Math.max(0, Math.floor(this.body.scrollTop / ROW_HEIGHT) - BUFFER);
     const last = Math.min(this.rows.length, Math.ceil((this.body.scrollTop + viewport) / ROW_HEIGHT) + BUFFER);
+    const cols = this.visibleColumns();
+    if (cols.c0 !== this.colWindow.c0 || cols.c1 !== this.colWindow.c1) {
+      this.cache.clear();
+      this.colWindow = { c0: cols.c0, c1: cols.c1 };
+    }
+    this.root.style.setProperty('--col-offset', `${cols.offset}px`);
     this.window.style.transform = `translateY(${first * ROW_HEIGHT}px)`;
     const range = this.range();
-    const frag = document.createDocumentFragment();
-    for (let r = first; r < last; r++) frag.append(this.renderRow(r, range));
-    this.window.replaceChildren(frag);
+    const next = new Map<number, HTMLElement>();
+    const list: HTMLElement[] = [];
+    for (let r = first; r < last; r++) {
+      const row = this.cache.get(r) ?? this.renderRow(r, range);
+      next.set(r, row);
+      list.push(row);
+    }
+    this.cache = next;
+    const children = this.window.children;
+    const same = children.length === list.length && list.every((row, i) => children[i] === row);
+    if (!same) this.window.replaceChildren(...list);
   }
 
   private renderRow(r: number, range: CellRange | null): HTMLElement {
@@ -218,14 +293,15 @@ export class ResultGrid {
     // Row number comes from CSS (attr), so it is not part of the row's text content.
     const num = el('div', inRows ? 'rownum sel' : 'rownum');
     num.dataset.n = String(r + 1);
-    div.append(num);
-    for (let c = 0; c < this.columns.length; c++) {
+    div.append(num, el('div', 'col-pad'));
+    const { c0, c1 } = this.colWindow;
+    for (let c = c0; c < c1; c++) {
       const f = formatCell(row[c], this.columns[c].type);
       const cell = el('div', f.isNull ? 'cell null' : f.align === 'right' ? 'cell num' : 'cell');
       cell.dataset.c = String(c);
       if (inRows && c >= range!.c0 && c <= range!.c1) cell.classList.add('sel');
       if (this.focus && this.focus.r === r && this.focus.c === c) cell.classList.add('active');
-      cell.style.width = `${this.widths[c]}px`;
+      cell.style.width = `var(--w${c})`;
       cell.textContent = f.text;
       if (!f.isNull) cell.title = f.text;
       div.append(cell);
@@ -350,12 +426,12 @@ export class ResultGrid {
     for (const row of this.window.children as HTMLCollectionOf<HTMLElement>) {
       const r = Number(row.dataset.r);
       const inRows = !!range && r >= range.r0 && r <= range.r1;
-      const cells = row.children;
+      const cells = row.children as HTMLCollectionOf<HTMLElement>;
       cells[0].classList.toggle('sel', inRows);
-      for (let c = 1; c < cells.length; c++) {
-        const ci = c - 1;
-        cells[c].classList.toggle('sel', inRows && ci >= range!.c0 && ci <= range!.c1);
-        cells[c].classList.toggle('active', !!this.focus && this.focus.r === r && this.focus.c === ci);
+      for (let k = 2; k < cells.length; k++) {
+        const c = Number(cells[k].dataset.c);
+        cells[k].classList.toggle('sel', inRows && c >= range!.c0 && c <= range!.c1);
+        cells[k].classList.toggle('active', !!this.focus && this.focus.r === r && this.focus.c === c);
       }
     }
   }

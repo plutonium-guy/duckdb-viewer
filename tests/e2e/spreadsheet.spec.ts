@@ -72,3 +72,44 @@ test('sorting is off for results that cannot be re-run safely', async ({ page })
   await runSql(page, 'CREATE TABLE t AS SELECT 1 AS a');
   await expect(page.locator('.grid-header .sort')).toHaveCount(0);
 });
+
+test('filter box searches every column in DuckDB and combines with sort', async ({ page }) => {
+  await page.locator('#filter').fill('R');
+  await expect(page.locator('.grid-row')).toHaveCount(5);
+  await page.locator('#filter').fill('r3');
+  await expect(page.locator('.grid-row')).toHaveCount(1);
+  await expect(cell(page, 0, 2)).toHaveText('r3');
+  await page.locator('#filter').fill('4.5');
+  await expect(page.locator('.grid-row')).toHaveCount(1);
+  await page.locator('#filter').fill('');
+  await expect(page.locator('.grid-row')).toHaveCount(5);
+  await page.locator('.grid-header .col', { hasText: 'n' }).first().locator('.sort').click();
+  await page.locator('.grid-header .col', { hasText: 'n' }).first().locator('.sort').click();
+  await page.locator('#filter').fill('r');
+  await expect(cell(page, 0, 0)).toHaveText('5');
+  await expect(page.locator('.history-item')).toHaveCount(1);
+});
+
+test('column profile shows counts, range and top values', async ({ page }) => {
+  await page.locator('.grid-header .col', { hasText: 'label' }).locator('.info').click();
+  const profile = page.locator('.profile');
+  await expect(profile).toContainText('Distinct5');
+  await expect(profile).toContainText('Min' + 'r1');
+  await expect(profile).toContainText('Max' + 'r5');
+  await page.keyboard.press('Escape');
+  await expect(profile).toBeHidden();
+});
+
+test('double-clicking a column edge auto-fits its width', async ({ page }) => {
+  const col = page.locator('.grid-header .col', { hasText: 'label' });
+  const before = (await col.boundingBox())!.width;
+  await col.locator('.resize').dblclick();
+  await expect.poll(async () => (await col.boundingBox())!.width).toBeLessThan(before);
+});
+
+test('maximize hides the editor and restores it', async ({ page }) => {
+  await page.locator('#maximize').click();
+  await expect(page.locator('.editor-pane')).toBeHidden();
+  await page.locator('#maximize').click();
+  await expect(page.locator('.editor-pane')).toBeVisible();
+});

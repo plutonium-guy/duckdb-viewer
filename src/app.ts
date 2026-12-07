@@ -6,7 +6,7 @@ import { exportResult, type ExportFormat } from './export/exporter';
 import { createEditor, type EditorApi } from './ui/editor';
 import { ResultGrid, type SortDir } from './ui/grid';
 import { icon } from './ui/icons';
-import { sortedSql, type SelectionStats } from './ui/selection';
+import { parseProfile, profileSql, viewSql, type SelectionStats, type ViewState } from './ui/selection';
 import { initTheme } from './ui/theme';
 import { renderSidebar } from './ui/sidebar';
 import { showToast } from './ui/toast';
@@ -18,6 +18,7 @@ const FORCE_STOP_AFTER_MS = 3000;
 export interface App {
   engine: Engine;
   editor: EditorApi;
+  grid: ResultGrid;
 }
 
 interface Current {
@@ -51,6 +52,10 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, id
 }
 
 export async function startApp(root: HTMLElement): Promise<App> {
+  // Boot DuckDB while the UI is built; the editor is usable before the engine is ready.
+  const booting = Promise.all([Engine.create(), HistoryStore.open().catch(() => null)]);
+  let markReady!: () => void;
+  const ready = new Promise<void>((resolve) => (markReady = resolve));
   const sidebarEl = el('aside', 'sidebar');
   const sidebarHead = el('div', 'sidebar-head');
   const sidebarBody = el('div', 'sidebar-body');
@@ -81,7 +86,16 @@ export async function startApp(root: HTMLElement): Promise<App> {
   const resultsPane = el('section', 'pane results-pane');
   const resultsHead = el('div', 'pane-head');
   const resultBar = el('div', 'result-bar');
-  resultsHead.append(Object.assign(el('span', 'pane-title'), { textContent: 'Results' }), resultBar);
+  const filterBox = el('label', 'filter-box');
+  const filterInput = el('input', 'filter', 'filter');
+  filterInput.type = 'search';
+  filterInput.placeholder = 'Filter rows…';
+  filterInput.title = 'Show rows where any column contains this text (runs in DuckDB over the full result)';
+  filterInput.disabled = true;
+  filterBox.innerHTML = icon('search', 13);
+  filterBox.append(filterInput);
+  const maximizeBtn = el('button', 'ghost', 'maximize');
+  resultsHead.append(Object.assign(el('span', 'pane-title'), { textContent: 'Results' }), filterBox, resultBar, maximizeBtn);
   const errorHost = el('div', 'error-host');
   const resultsEl = el('div', 'results');
   const footer = el('div', 'results-footer');
@@ -99,20 +113,20 @@ export async function startApp(root: HTMLElement): Promise<App> {
   root.append(sidebarEl, work, overlay);
   root.classList.add('layout');
   setupSplitter(splitter, work);
+  const syncMaximize = () => {
+    const on = work.classList.contains('maximized');
+    maximizeBtn.innerHTML = icon(on ? 'minimize' : 'maximize', 15);
+    maximizeBtn.title = on ? 'Show the editor' : 'Maximize results';
+  };
+  maximizeBtn.onclick = () => {
+    work.classList.toggle('maximized');
+    syncMaximize();
+  };
+  syncMaximize();
 
-  const [engine, history] = await Promise.all([Engine.create(), HistoryStore.open().catch(() => null)]);
-  if (!history) showToast('Query history is unavailable (browser storage is blocked).', 'error');
-  let historyWarned = false;
-  async function remember(entry: { sql: string; at: number; rows: number | null; ms: number }): Promise<void> {
-    try {
-      await history?.add(entry);
-    } catch (err) {
-      if (!historyWarned) showToast(`Query history could not be saved: ${(err as Error).message}`, 'error');
-      historyWarned = true;
-    }
-  }
   const grid = new ResultGrid(resultsEl, {
     onSort: (column) => void sortBy(column),
+    onProfile: (column, anchor) => void profile(column, anchor),
     onSelect: (info) => {
       hint.hidden = info !== null;
       selectionInfo.textContent = info ? selectionText(info.range.r1 - info.range.r0 + 1, info.range.c1 - info.range.c0 + 1, info.stats) : '';
@@ -122,7 +136,8 @@ export async function startApp(root: HTMLElement): Promise<App> {
   let current: Current | null = null;
   /** `statement` is what export re-runs (sorted, if sorted); `base` is the user's unsorted final statement. */
   let lastRun: { statement: string; base: string; readOnly: boolean } | null = null;
-  let sort: { column: number; dir: SortDir } | null = null;
+  let view: ViewState = { sort: null, filter: '' };
+  let viewPending = false;
   let exportAbort: AbortController | null = null;
 
   const editor = createEditor(editorEl, { onRun: (sql) => void runQuery(sql) });
@@ -136,6 +151,45 @@ export async function startApp(root: HTMLElement): Promise<App> {
     onLoadMore: () => void loadMore(),
   });
 
+  const input = document.getElementById('file-input') as HTMLInputElement;
+  openBtn.onclick = () => input.click();
+  input.onchange = () => {
+    if (input.files) void addFiles([...input.files]);
+    input.value = '';
+  };
+
+  let dragDepth = 0;
+  document.addEventListener('dragenter', (e) => {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    dragDepth++;
+    overlay.classList.add('visible');
+  });
+  document.addEventListener('dragleave', () => {
+    if (--dragDepth <= 0) overlay.classList.remove('visible');
+  });
+  document.addEventListener('dragover', (e) => e.preventDefault());
+  document.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dragDepth = 0;
+    overlay.classList.remove('visible');
+    if (e.dataTransfer?.files.length) void addFiles([...e.dataTransfer.files]);
+  });
+
+  toolbar.run.disabled = true;
+  toolbar.setStatus('Starting DuckDB…');
+  editor.focus();
+
+  const [engine, history] = await booting;
+  if (!history) showToast('Query history is unavailable (browser storage is blocked).', 'error');
+  let historyWarned = false;
+  async function remember(entry: { sql: string; at: number; rows: number | null; ms: number }): Promise<void> {
+    try {
+      await history?.add(entry);
+    } catch (err) {
+      if (!historyWarned) showToast(`Query history could not be saved: ${(err as Error).message}`, 'error');
+      historyWarned = true;
+    }
+  }
   async function refresh(): Promise<void> {
     const [tables, entries] = await Promise.all([engine.catalog(), history ? history.list().catch(() => []) : []]);
     editor.setSchema(tables);
@@ -151,8 +205,9 @@ export async function startApp(root: HTMLElement): Promise<App> {
   function renderStatus(): void {
     if (!current) return;
     if (current.handle.columns.length === 0) return toolbar.setStatus('OK · 0 rows');
+    const filtered = view.filter.trim() ? ' · filtered' : '';
     const shown = current.closed ? `${rowsText(current.count, true)} shown · stream closed` : rowsText(current.count, current.done);
-    toolbar.setStatus(`${shown} · first ${Math.round(current.firstMs)} ms · total ${Math.round(current.totalMs)} ms`);
+    toolbar.setStatus(`${shown}${filtered} · first ${Math.round(current.firstMs)} ms · total ${Math.round(current.totalMs)} ms`);
   }
 
   let forceTimer = 0;
@@ -189,15 +244,68 @@ export async function startApp(root: HTMLElement): Promise<App> {
   }
 
   async function sortBy(column: number): Promise<void> {
-    if (!lastRun?.readOnly) return;
+    const sort = view.sort;
     const dir: SortDir | null = sort?.column !== column ? 'asc' : sort.dir === 'asc' ? 'desc' : null;
+    await applyView({ ...view, sort: dir ? { column, dir } : null });
+  }
+
+  /** Re-runs the last final statement with a new filter/sort. If busy, retries once the run ends. */
+  async function applyView(next: ViewState): Promise<void> {
+    if (!lastRun?.readOnly) return;
+    if (engine.busy || toolbar.run.disabled) {
+      view = next;
+      viewPending = true;
+      return;
+    }
+    viewPending = false;
     const base = lastRun.base;
-    await runQuery(dir ? sortedSql(base, column, dir) : base, { sort: dir ? { column, dir } : null, base });
+    await runQuery(viewSql(base, next), { view: next, base });
+  }
+
+  let filterTimer = 0;
+  filterInput.addEventListener('input', () => {
+    clearTimeout(filterTimer);
+    filterTimer = window.setTimeout(() => void applyView({ ...view, filter: filterInput.value }), 250);
+  });
+
+  async function profile(column: number, anchor: HTMLElement): Promise<void> {
+    if (!lastRun?.readOnly || engine.busy || toolbar.run.disabled) return;
+    if (current && !current.done) {
+      // Profiling runs on the query connection, which ends the grid's stream (as export does).
+      current.done = true;
+      current.closed = true;
+      toolbar.showLoadMore(false);
+    }
+    const name = current?.handle.columns[column]?.name ?? '';
+    const pop = openPopover(anchor, `<div class="profile-title">${escapeHtml(name)}</div><div class="profile-loading">Profiling…</div>`);
+    toolbar.run.disabled = true;
+    try {
+      const handle = await engine.run(profileSql(lastRun.statement, column));
+      const page = await handle.fetch(1);
+      const p = parseProfile(page.rows[0]);
+      const pct = (n: number) => (p.total ? ` (${((n / p.total) * 100).toFixed(1)}%)` : '');
+      const maxTop = Math.max(1, ...p.top.map((t) => t.count));
+      pop.innerHTML = `<div class="profile-title">${escapeHtml(name)}</div>
+        <dl>
+          <dt>Rows</dt><dd>${p.total.toLocaleString()}</dd>
+          <dt>Non-null</dt><dd>${p.nonNull.toLocaleString()}${pct(p.nonNull)}</dd>
+          <dt>Distinct</dt><dd>${p.distinct.toLocaleString()}</dd>
+          <dt>Min</dt><dd>${escapeHtml(p.min ?? 'NULL')}</dd>
+          <dt>Max</dt><dd>${escapeHtml(p.max ?? 'NULL')}</dd>
+        </dl>
+        <div class="profile-sub">Most common</div>
+        ${p.top.map((t) => `<div class="profile-bar"><span class="profile-val" title="${escapeHtml(t.value)}">${escapeHtml(t.value)}</span><span class="profile-n">${t.count.toLocaleString()}</span><i style="width:${(t.count / maxTop) * 100}%"></i></div>`).join('')}`;
+    } catch (err) {
+      pop.innerHTML = `<div class="profile-title">${escapeHtml(name)}</div><div class="profile-error">${escapeHtml(err instanceof Error ? err.message : String(err))}</div>`;
+    } finally {
+      if (!restarting) toolbar.run.disabled = false;
+      renderStatus();
+    }
   }
 
   /** `resort` re-runs the previous final statement with a different order; it is not saved to history. */
-  async function runQuery(sql: string, resort?: { sort: { column: number; dir: SortDir } | null; base: string }): Promise<void> {
-    if (engine.busy || toolbar.run.disabled) return;
+  async function runQuery(sql: string, resort?: { view: ViewState; base: string }): Promise<void> {
+    if (toolbar.run.disabled || engine.busy) return;
     clearTimeout(forceTimer);
     toolbar.setState('running');
     toolbar.showError(null);
@@ -212,14 +320,22 @@ export async function startApp(root: HTMLElement): Promise<App> {
       toolbar.showLoadMore(!page.done);
       const exportable = resort ? true : handle.columns.length > 0 && isReadOnly(handle.lastStatement);
       lastRun = { statement: handle.lastStatement, base: resort ? resort.base : handle.lastStatement, readOnly: exportable };
-      sort = resort ? resort.sort : null;
-      grid.setSort(sort, exportable);
+      if (!resort) {
+        view = { sort: null, filter: '' };
+        filterInput.value = '';
+      } else view = resort.view;
+      filterInput.disabled = !exportable;
+      grid.setSort(view.sort, exportable);
       toolbar.setExportEnabled(exportable, 'Export needs a read-only final statement (SELECT, WITH, FROM, …)');
       if (!resort) await remember({ sql: sql.trim(), at: Date.now(), rows: page.done ? page.rows.length : null, ms: current.totalMs });
     } catch (err) {
       current = null;
       lastRun = null;
-      sort = null;
+      if (!resort) {
+        view = { sort: null, filter: '' };
+        filterInput.value = '';
+        filterInput.disabled = true;
+      }
       grid.clear();
       const cancelled = err instanceof QueryCancelledError;
       toolbar.setStatus(cancelled ? 'Cancelled' : '');
@@ -230,6 +346,7 @@ export async function startApp(root: HTMLElement): Promise<App> {
       if (!restarting) {
         toolbar.setState('idle');
         await refresh();
+        if (viewPending) void applyView(view);
       }
     }
   }
@@ -295,6 +412,7 @@ export async function startApp(root: HTMLElement): Promise<App> {
   }
 
   async function addFiles(files: Iterable<File>): Promise<void> {
+    await ready;
     for (const file of files) {
       try {
         await engine.addFile(file);
@@ -305,33 +423,11 @@ export async function startApp(root: HTMLElement): Promise<App> {
     await refresh();
   }
 
-  const input = document.getElementById('file-input') as HTMLInputElement;
-  openBtn.onclick = () => input.click();
-  input.onchange = () => {
-    if (input.files) void addFiles([...input.files]);
-    input.value = '';
-  };
-
-  let dragDepth = 0;
-  document.addEventListener('dragenter', (e) => {
-    if (!e.dataTransfer?.types.includes('Files')) return;
-    dragDepth++;
-    overlay.classList.add('visible');
-  });
-  document.addEventListener('dragleave', () => {
-    if (--dragDepth <= 0) overlay.classList.remove('visible');
-  });
-  document.addEventListener('dragover', (e) => e.preventDefault());
-  document.addEventListener('drop', (e) => {
-    e.preventDefault();
-    dragDepth = 0;
-    overlay.classList.remove('visible');
-    if (e.dataTransfer?.files.length) void addFiles([...e.dataTransfer.files]);
-  });
-
+  markReady();
   await refresh();
-  editor.focus();
-  return { engine, editor };
+  toolbar.setState('idle');
+  toolbar.setStatus('');
+  return { engine, editor, grid };
 }
 
 const SPLIT_KEY = 'duckdb-viewer:split';
@@ -356,4 +452,33 @@ function setupSplitter(bar: HTMLElement, work: HTMLElement): void {
     bar.addEventListener('pointermove', move);
     bar.addEventListener('pointerup', up);
   });
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+}
+
+let openPop: HTMLElement | null = null;
+
+/** Small popover under `anchor`; closes on outside click or Escape. */
+function openPopover(anchor: HTMLElement, html: string): HTMLElement {
+  openPop?.remove();
+  const pop = document.createElement('div');
+  pop.className = 'popover profile';
+  pop.innerHTML = html;
+  document.body.append(pop);
+  const a = anchor.getBoundingClientRect();
+  pop.style.top = `${a.bottom + 6}px`;
+  pop.style.left = `${Math.max(8, Math.min(window.innerWidth - 288, a.left - 120))}px`;
+  openPop = pop;
+  const close = (e: Event) => {
+    if (e instanceof KeyboardEvent ? e.key !== 'Escape' : pop.contains(e.target as Node) || anchor.contains(e.target as Node)) return;
+    pop.remove();
+    if (openPop === pop) openPop = null;
+    document.removeEventListener('pointerdown', close, true);
+    document.removeEventListener('keydown', close, true);
+  };
+  document.addEventListener('pointerdown', close, true);
+  document.addEventListener('keydown', close, true);
+  return pop;
 }
