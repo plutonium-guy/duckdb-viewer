@@ -4,7 +4,10 @@ import { QueryCancelledError, UnsupportedFileError, type RunHandle } from './db/
 import { HistoryStore } from './history/store';
 import { exportResult, type ExportFormat } from './export/exporter';
 import { createEditor, type EditorApi } from './ui/editor';
-import { ResultGrid } from './ui/grid';
+import { ResultGrid, type SortDir } from './ui/grid';
+import { icon } from './ui/icons';
+import { sortedSql, type SelectionStats } from './ui/selection';
+import { initTheme } from './ui/theme';
 import { renderSidebar } from './ui/sidebar';
 import { showToast } from './ui/toast';
 import { Toolbar } from './ui/toolbar';
@@ -28,6 +31,16 @@ interface Current {
 }
 
 const rowsWritten = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'row' : 'rows'} written`;
+const statNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 });
+
+function selectionText(rows: number, cols: number, s: SelectionStats): string {
+  const parts = [`${rows.toLocaleString()} × ${cols.toLocaleString()}`];
+  if (s.numericCount > 0) {
+    parts.push(`Average ${statNumber.format(s.avg!)}`, `Count ${s.count.toLocaleString()}`, `Sum ${statNumber.format(s.sum)}`, `Min ${statNumber.format(s.min!)}`, `Max ${statNumber.format(s.max!)}`);
+  } else parts.push(`Count ${s.count.toLocaleString()}`);
+  return parts.join('   ');
+}
+
 const rowsText = (count: number, done: boolean) => `${count.toLocaleString()}${done ? '' : '+'} ${count === 1 && done ? 'row' : 'rows'}`;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, id?: string): HTMLElementTagNameMap[K] {
@@ -41,22 +54,51 @@ export async function startApp(root: HTMLElement): Promise<App> {
   const sidebarEl = el('aside', 'sidebar');
   const sidebarHead = el('div', 'sidebar-head');
   const sidebarBody = el('div', 'sidebar-body');
-  const openBtn = el('button', 'open', 'open-file');
-  openBtn.textContent = '+ Open file';
-  sidebarHead.append(Object.assign(el('span', 'brand'), { textContent: 'DuckDB Viewer' }), openBtn);
-  sidebarEl.append(sidebarHead, sidebarBody);
+  const sidebarFoot = el('div', 'sidebar-foot');
+  const brand = el('div', 'brand');
+  brand.innerHTML = `<span class="logo">${icon('db', 18)}</span><span><b>DuckDB</b> Viewer</span>`;
+  const openBtn = el('button', 'open-files', 'open-file');
+  openBtn.innerHTML = `${icon('plus', 14)}<span>Open files</span>`;
+  openBtn.title = 'Open CSV, TSV, Parquet or JSON files';
+  sidebarHead.append(brand, openBtn);
+  const themeBtn = el('button', 'theme-toggle ghost', 'theme-toggle');
+  initTheme(themeBtn);
+  const privacy = el('span', 'privacy');
+  privacy.textContent = 'Runs locally · files never leave this device';
+  sidebarFoot.append(privacy, themeBtn);
+  sidebarEl.append(sidebarHead, sidebarBody, sidebarFoot);
 
+  const editorPane = el('section', 'pane editor-pane');
+  const editorHead = el('div', 'pane-head');
+  const runBar = el('div', 'run-bar');
+  editorHead.append(Object.assign(el('span', 'pane-title'), { textContent: 'Query' }), el('span', 'spacer'), runBar);
   const editorEl = el('div', 'editor');
-  const bar = el('div', 'toolbar');
+  editorPane.append(editorHead, editorEl);
+
+  const splitter = el('div', 'splitter');
+  splitter.title = 'Drag to resize';
+
+  const resultsPane = el('section', 'pane results-pane');
+  const resultsHead = el('div', 'pane-head');
+  const resultBar = el('div', 'result-bar');
+  resultsHead.append(Object.assign(el('span', 'pane-title'), { textContent: 'Results' }), resultBar);
   const errorHost = el('div', 'error-host');
   const resultsEl = el('div', 'results');
   const footer = el('div', 'results-footer');
+  const loadMoreHost = el('div', 'load-more-host');
+  const selectionInfo = el('span', 'selection-info', 'selection-stats');
+  const hint = el('span', 'hint');
+  hint.textContent = 'Click or drag to select · ⇧ extends · ⌘/Ctrl+C copies (⇧ adds headers)';
+  footer.append(loadMoreHost, hint, el('span', 'spacer'), selectionInfo);
+  resultsPane.append(resultsHead, errorHost, resultsEl, footer);
+
   const overlay = el('div', 'drop-overlay');
-  overlay.textContent = 'Drop files to query them';
+  overlay.innerHTML = `<div class="drop-card">${icon('file', 36)}<div>Drop files to query them</div><small>CSV · TSV · Parquet · JSON · NDJSON</small></div>`;
   const work = el('main', 'workbench');
-  work.append(editorEl, bar, errorHost, resultsEl, footer);
+  work.append(editorPane, splitter, resultsPane);
   root.append(sidebarEl, work, overlay);
   root.classList.add('layout');
+  setupSplitter(splitter, work);
 
   const [engine, history] = await Promise.all([Engine.create(), HistoryStore.open().catch(() => null)]);
   if (!history) showToast('Query history is unavailable (browser storage is blocked).', 'error');
@@ -69,14 +111,23 @@ export async function startApp(root: HTMLElement): Promise<App> {
       historyWarned = true;
     }
   }
-  const grid = new ResultGrid(resultsEl);
+  const grid = new ResultGrid(resultsEl, {
+    onSort: (column) => void sortBy(column),
+    onSelect: (info) => {
+      hint.hidden = info !== null;
+      selectionInfo.textContent = info ? selectionText(info.range.r1 - info.range.r0 + 1, info.range.c1 - info.range.c0 + 1, info.stats) : '';
+    },
+    onNotice: (text) => showToast(text, 'info', 2000),
+  });
   let current: Current | null = null;
-  let lastRun: { statement: string; readOnly: boolean } | null = null;
+  /** `statement` is what export re-runs (sorted, if sorted); `base` is the user's unsorted final statement. */
+  let lastRun: { statement: string; base: string; readOnly: boolean } | null = null;
+  let sort: { column: number; dir: SortDir } | null = null;
   let exportAbort: AbortController | null = null;
 
   const editor = createEditor(editorEl, { onRun: (sql) => void runQuery(sql) });
 
-  const toolbar = new Toolbar(bar, errorHost, footer, {
+  const toolbar = new Toolbar({ runBar, resultBar, errorHost, footer: loadMoreHost }, {
     onRun: () => void runQuery(editor.getText()),
     onCancel: () => void cancel(),
     onForceStop: () => void forceStop(),
@@ -137,7 +188,15 @@ export async function startApp(root: HTMLElement): Promise<App> {
     }
   }
 
-  async function runQuery(sql: string): Promise<void> {
+  async function sortBy(column: number): Promise<void> {
+    if (!lastRun?.readOnly) return;
+    const dir: SortDir | null = sort?.column !== column ? 'asc' : sort.dir === 'asc' ? 'desc' : null;
+    const base = lastRun.base;
+    await runQuery(dir ? sortedSql(base, column, dir) : base, { sort: dir ? { column, dir } : null, base });
+  }
+
+  /** `resort` re-runs the previous final statement with a different order; it is not saved to history. */
+  async function runQuery(sql: string, resort?: { sort: { column: number; dir: SortDir } | null; base: string }): Promise<void> {
     if (engine.busy || toolbar.run.disabled) return;
     clearTimeout(forceTimer);
     toolbar.setState('running');
@@ -151,13 +210,16 @@ export async function startApp(root: HTMLElement): Promise<App> {
       grid.setResult(handle.columns, page.rows);
       renderStatus();
       toolbar.showLoadMore(!page.done);
-      const exportable = handle.columns.length > 0 && isReadOnly(handle.lastStatement);
-      lastRun = { statement: handle.lastStatement, readOnly: exportable };
+      const exportable = resort ? true : handle.columns.length > 0 && isReadOnly(handle.lastStatement);
+      lastRun = { statement: handle.lastStatement, base: resort ? resort.base : handle.lastStatement, readOnly: exportable };
+      sort = resort ? resort.sort : null;
+      grid.setSort(sort, exportable);
       toolbar.setExportEnabled(exportable, 'Export needs a read-only final statement (SELECT, WITH, FROM, …)');
-      await remember({ sql: sql.trim(), at: Date.now(), rows: page.done ? page.rows.length : null, ms: current.totalMs });
+      if (!resort) await remember({ sql: sql.trim(), at: Date.now(), rows: page.done ? page.rows.length : null, ms: current.totalMs });
     } catch (err) {
       current = null;
       lastRun = null;
+      sort = null;
       grid.clear();
       const cancelled = err instanceof QueryCancelledError;
       toolbar.setStatus(cancelled ? 'Cancelled' : '');
@@ -270,4 +332,28 @@ export async function startApp(root: HTMLElement): Promise<App> {
   await refresh();
   editor.focus();
   return { engine, editor };
+}
+
+const SPLIT_KEY = 'duckdb-viewer:split';
+
+/** Drag the bar between editor and results; the editor height (as a fraction) is remembered. */
+function setupSplitter(bar: HTMLElement, work: HTMLElement): void {
+  const apply = (f: number) => work.style.setProperty('--editor-frac', String(Math.min(0.8, Math.max(0.12, f))));
+  const saved = Number(localStorage.getItem(SPLIT_KEY));
+  if (saved > 0) apply(saved);
+  bar.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    bar.setPointerCapture(e.pointerId);
+    bar.classList.add('dragging');
+    const box = work.getBoundingClientRect();
+    const move = (ev: PointerEvent) => apply((ev.clientY - box.top) / box.height);
+    const up = () => {
+      bar.classList.remove('dragging');
+      bar.removeEventListener('pointermove', move);
+      bar.removeEventListener('pointerup', up);
+      localStorage.setItem(SPLIT_KEY, work.style.getPropertyValue('--editor-frac'));
+    };
+    bar.addEventListener('pointermove', move);
+    bar.addEventListener('pointerup', up);
+  });
 }

@@ -1,5 +1,6 @@
 import type { CatalogTable } from '../db/types';
 import type { HistoryEntry } from '../history/store';
+import { icon } from './icons';
 
 export interface SidebarProps {
   tables: CatalogTable[];
@@ -21,11 +22,16 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, te
 /** Renders the table tree and the history list into `root` (replacing its content). */
 export function renderSidebar(root: HTMLElement, p: SidebarProps): void {
   const tables = el('div', 'tables');
-  if (p.tables.length === 0) tables.append(el('div', 'empty', 'Drop CSV, TSV, Parquet or JSON files anywhere'));
+  if (p.tables.length === 0) {
+    const empty = el('div', 'empty');
+    empty.innerHTML = `${icon('file', 22)}<div>Drop CSV, TSV, Parquet or JSON files anywhere</div>`;
+    tables.append(empty);
+  }
   for (const t of p.tables) {
     const item = el('div', 'table');
     const head = el('div', 'table-head');
-    const toggle = el('button', 'toggle', expanded.has(t.name) ? '▾' : '▸');
+    const toggle = el('button', expanded.has(t.name) ? 'toggle expanded' : 'toggle');
+    toggle.innerHTML = icon('chevron', 12);
     toggle.title = 'Show columns';
     toggle.onclick = () => {
       if (expanded.has(t.name)) expanded.delete(t.name);
@@ -40,10 +46,13 @@ export function renderSidebar(root: HTMLElement, p: SidebarProps): void {
       renderSidebar(root, p);
     };
     head.append(toggle);
-    if (t.fromFile) head.append(Object.assign(el('span', 'file-icon', '🗎'), { title: 'File' }));
-    head.append(name);
+    const kind = el('span', t.fromFile ? 'kind-icon file-icon' : 'kind-icon');
+    kind.innerHTML = icon(t.fromFile ? 'file' : 'table', 14);
+    kind.title = t.fromFile ? 'File' : 'Table / view';
+    head.append(kind, name, el('span', 'badge', String(t.columns.length)));
     if (t.fromFile) {
-      const remove = el('button', 'remove', '×');
+      const remove = el('button', 'remove');
+      remove.innerHTML = icon('x', 12);
       remove.title = `Remove ${t.name}`;
       remove.onclick = () => p.onRemove(t.name);
       head.append(remove);
@@ -66,11 +75,27 @@ export function renderSidebar(root: HTMLElement, p: SidebarProps): void {
   const history = el('div', 'history');
   for (const h of p.history) {
     const firstLine = h.sql.trim().split('\n')[0];
-    const item = el('button', 'history-item', firstLine);
+    const item = el('button', 'history-item');
+    item.append(el('span', 'history-sql', firstLine), el('span', 'history-meta', `${ago(h.at)}${h.rows !== null ? ` · ${h.rows.toLocaleString()} rows` : ''}`));
     item.title = `${new Date(h.at).toLocaleString()}\n\n${h.sql}`;
     item.onclick = () => p.onPickHistory(h.sql);
     history.append(item);
   }
 
-  root.replaceChildren(el('h2', 'section', 'Tables'), tables, el('h2', 'section', 'History'), history);
+  root.replaceChildren(section('table', 'Tables', p.tables.length), tables, section('clock', 'History', p.history.length), history);
+}
+
+function section(iconName: 'table' | 'clock', title: string, count: number): HTMLElement {
+  const h = el('h2', 'section');
+  h.innerHTML = `${icon(iconName, 13)}<span>${title}</span>`;
+  if (count) h.append(el('span', 'badge', String(count)));
+  return h;
+}
+
+function ago(at: number): string {
+  const s = Math.max(0, (Date.now() - at) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return new Date(at).toLocaleDateString();
 }

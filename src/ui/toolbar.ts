@@ -1,3 +1,5 @@
+import { icon, type IconName } from './icons';
+
 export type RunState = 'idle' | 'running' | 'force-available';
 
 export interface ToolbarHandlers {
@@ -7,6 +9,16 @@ export interface ToolbarHandlers {
   onExport(format: 'csv' | 'parquet'): void;
   onCancelExport(): void;
   onLoadMore(): void;
+}
+
+export interface ToolbarHosts {
+  /** Next to the editor: Run / Cancel. */
+  runBar: HTMLElement;
+  /** Results header: status, export. */
+  resultBar: HTMLElement;
+  errorHost: HTMLElement;
+  /** Results footer: Load more. */
+  footer: HTMLElement;
 }
 
 export class Toolbar {
@@ -24,20 +36,24 @@ export class Toolbar {
   private readonly error: HTMLDivElement;
   private state: RunState = 'idle';
 
-  constructor(bar: HTMLElement, errorHost: HTMLElement, loadMoreHost: HTMLElement, h: ToolbarHandlers) {
-    this.run = button('run', '▶ Run', 'Run (⌘↵ / Ctrl↵)', h.onRun);
+  constructor(hosts: ToolbarHosts, h: ToolbarHandlers) {
+    this.run = button('run', 'Run', 'Run (⌘↵ / Ctrl↵)', h.onRun, 'play');
     this.run.classList.add('primary');
-    this.cancel = button('cancel', 'Cancel', 'Cancel the running query', () => (this.state === 'force-available' ? h.onForceStop() : h.onCancel()));
+    this.run.append(Object.assign(document.createElement('kbd'), { textContent: navigator.platform.startsWith('Mac') ? '⌘↵' : 'Ctrl↵' }));
+    this.cancel = button('cancel', 'Cancel', 'Cancel the running query', () => (this.state === 'force-available' ? h.onForceStop() : h.onCancel()), 'stop');
     this.status = Object.assign(document.createElement('span'), { id: 'status', className: 'status' });
-    this.exportCsv = button('export-csv', 'Export CSV', 'Export full result as CSV', () => h.onExport('csv'));
-    this.exportParquet = button('export-parquet', 'Export Parquet', 'Export full result as Parquet', () => h.onExport('parquet'));
-    this.exportCancel = button('export-cancel', 'Cancel export', 'Stop the running export', h.onCancelExport);
+    this.exportCsv = button('export-csv', 'CSV', 'Export full result as CSV', () => h.onExport('csv'), 'download');
+    this.exportParquet = button('export-parquet', 'Parquet', 'Export full result as Parquet', () => h.onExport('parquet'), 'download');
+    this.exportCancel = button('export-cancel', 'Cancel export', 'Stop the running export', h.onCancelExport, 'x');
     this.exportStatus = Object.assign(document.createElement('span'), { id: 'export-status', className: 'status' });
-    this.loadMore = button('load-more', 'Load next 100k', 'Fetch the next 100,000 rows', h.onLoadMore);
+    this.loadMore = button('load-more', 'Load next 100k rows', 'Fetch the next 100,000 rows', h.onLoadMore, 'plus');
     this.error = Object.assign(document.createElement('div'), { id: 'error', className: 'error' });
-    bar.append(this.run, this.cancel, this.status, spacer(), this.exportStatus, this.exportCancel, this.exportCsv, this.exportParquet);
-    errorHost.append(this.error);
-    loadMoreHost.append(this.loadMore);
+    const exportGroup = Object.assign(document.createElement('div'), { className: 'btn-group' });
+    exportGroup.append(this.exportCsv, this.exportParquet);
+    hosts.runBar.append(this.cancel, this.run);
+    hosts.resultBar.append(this.status, spacer(), this.exportStatus, this.exportCancel, exportGroup);
+    hosts.errorHost.append(this.error);
+    hosts.footer.append(this.loadMore);
     this.setState('idle');
     this.setExportEnabled(false, 'Run a read-only query to export');
     this.showLoadMore(false);
@@ -49,7 +65,7 @@ export class Toolbar {
     this.run.disabled = state !== 'idle';
     this.cancel.hidden = state === 'idle';
     this.cancel.disabled = false;
-    this.cancel.textContent = state === 'force-available' ? 'Force stop' : 'Cancel';
+    setLabel(this.cancel, state === 'force-available' ? 'Force stop' : 'Cancel', 'stop');
     this.cancel.classList.toggle('danger', state === 'force-available');
     if (state === 'running') this.setStatus('Running…');
     if (state === 'force-available') this.setStatus('Still running… force stop restarts DuckDB');
@@ -92,10 +108,15 @@ export class Toolbar {
   }
 }
 
-function button(id: string, label: string, title: string, onClick: () => void): HTMLButtonElement {
+function setLabel(b: HTMLButtonElement, label: string, iconName: IconName): void {
+  b.innerHTML = icon(iconName, 14);
+  b.append(Object.assign(document.createElement('span'), { textContent: label }));
+}
+
+function button(id: string, label: string, title: string, onClick: () => void, iconName: IconName): HTMLButtonElement {
   const b = document.createElement('button');
   b.id = id;
-  b.textContent = label;
+  setLabel(b, label, iconName);
   b.title = title;
   b.dataset.title = title;
   b.onclick = onClick;
